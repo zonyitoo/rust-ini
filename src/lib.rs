@@ -994,16 +994,21 @@ impl Ini {
             }
 
             if let Some(ref section) = *section {
-                write!(
-                    writer,
-                    "[{}]{}",
-                    escape_str_multiline(&section[..], opt.escape_policy, opt.indent_multiline_value),
-                    opt.line_separator
-                )?;
+                let mut sec_str = escape_str_multiline(&section[..], opt.escape_policy, opt.indent_multiline_value);
+                if opt.escape_policy != EscapePolicy::Nothing {
+                    sec_str = sec_str.replace(']', "\\]");
+                }
+                write!(writer, "[{}]{}", sec_str, opt.line_separator)?;
             }
             for (k, v) in props.iter() {
                 let k_str = escape_str_multiline(k, opt.escape_policy, opt.indent_multiline_value);
-                let v_str = escape_str_multiline(v, opt.escape_policy, opt.indent_multiline_value);
+                let mut v_str = escape_str_multiline(v, opt.escape_policy, opt.indent_multiline_value);
+                if opt.escape_policy != EscapePolicy::Nothing
+                    && !opt.indent_multiline_value
+                    && (v_str.starts_with(char::is_whitespace) || v_str.ends_with(char::is_whitespace))
+                {
+                    v_str = format!("\"{}\"", v_str.replace('"', "\\\""));
+                }
                 write!(writer, "{}{}{}{}", k_str, opt.kv_separator, v_str, opt.line_separator)?;
             }
         }
@@ -3353,5 +3358,25 @@ key1=value1
         // The last \n will be eaten but that's ok
         let value = ini.get_from(Some("test"), "key").unwrap();
         assert_eq!(format!("{}\n", value), multi);
+    }
+
+    #[test]
+    fn write_load_roundtrip_whitespace_and_section_bracket() {
+        let mut ini = Ini::new();
+        ini.with_section(Some("sec]bad"))
+            .set("lead", " leading")
+            .set("trail", "trailing ")
+            .set("both", "  both  ")
+            .set("quoted", " \"inner\" ");
+
+        let mut buf = Vec::new();
+        ini.write_to(&mut buf).unwrap();
+        let written = str::from_utf8(&buf).unwrap();
+
+        let reloaded = Ini::load_from_str(written).unwrap();
+        assert_eq!(reloaded.get_from(Some("sec]bad"), "lead"), Some(" leading"));
+        assert_eq!(reloaded.get_from(Some("sec]bad"), "trail"), Some("trailing "));
+        assert_eq!(reloaded.get_from(Some("sec]bad"), "both"), Some("  both  "));
+        assert_eq!(reloaded.get_from(Some("sec]bad"), "quoted"), Some(" \"inner\" "));
     }
 }
