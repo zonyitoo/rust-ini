@@ -1003,7 +1003,12 @@ impl Ini {
             }
             for (k, v) in props.iter() {
                 let k_str = escape_str_multiline(k, opt.escape_policy, opt.indent_multiline_value);
-                let v_str = escape_str_multiline(v, opt.escape_policy, opt.indent_multiline_value);
+                let mut v_str = escape_str_multiline(v, opt.escape_policy, opt.indent_multiline_value);
+                // A value starting with a quote character would be parsed as a quoted
+                // string (and lose its quotes), so escape the leading quote.
+                if opt.escape_policy != EscapePolicy::Nothing && (v_str.starts_with('"') || v_str.starts_with('\'')) {
+                    v_str.insert(0, '\\');
+                }
                 write!(writer, "{}{}{}{}", k_str, opt.kv_separator, v_str, opt.line_separator)?;
             }
         }
@@ -3353,5 +3358,19 @@ key1=value1
         // The last \n will be eaten but that's ok
         let value = ini.get_from(Some("test"), "key").unwrap();
         assert_eq!(format!("{}\n", value), multi);
+    }
+
+    #[test]
+    fn write_load_roundtrip_leading_quote() {
+        for value in ["'x'", "\"x\"", "'unterminated", "\"", "'a' b", "\"a\" 'b'"] {
+            let mut ini = Ini::new();
+            ini.with_section(Some("S")).set("k", value);
+
+            let mut buf = Vec::new();
+            ini.write_to(&mut buf).unwrap();
+
+            let loaded = Ini::load_from_str(str::from_utf8(&buf).unwrap()).unwrap();
+            assert_eq!(loaded.get_from(Some("S"), "k"), Some(value));
+        }
     }
 }
