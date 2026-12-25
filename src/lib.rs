@@ -1707,6 +1707,8 @@ impl<'a> Parser<'a> {
 
         let mut val = String::new();
         let mut val_first_part = true;
+        // Whether the part parsed just before was a double-quoted string
+        let mut after_double_quoted = false;
         // Parse the first line of value
         'parse_value_line_loop: loop {
             match self.ch {
@@ -1726,6 +1728,7 @@ impl<'a> Parser<'a> {
 
                     // characters after " are still part of the value line
                     val_first_part = false;
+                    after_double_quoted = true;
                     continue;
                 }
 
@@ -1742,6 +1745,7 @@ impl<'a> Parser<'a> {
 
                     // characters after ' are still part of the value line
                     val_first_part = false;
+                    after_double_quoted = false;
                     continue;
                 }
 
@@ -1749,6 +1753,14 @@ impl<'a> Parser<'a> {
                 _ => {
                     // Parse until EOL. White spaces are trimmed (both start and end)
                     let standard_val = self.parse_str_until_eol(cfg!(feature = "inline-comment"))?;
+
+                    // A closed double-quoted string followed by text with a dangling `"`
+                    // (e.g. `"abc"def"`) is ambiguous. Silently dropping one quote and keeping
+                    // the other would corrupt the value, so report an error instead.
+                    if after_double_quoted && standard_val.matches('"').count() % 2 == 1 {
+                        return self.error("unbalanced '\"' after a quoted value");
+                    }
+                    after_double_quoted = false;
 
                     let trimmed_value = if val_first_part {
                         // If it is the first part of the value, just trim all of them
@@ -2382,6 +2394,21 @@ B=b";
         let sec = opt.section(Some("Section")).unwrap();
         assert_eq!(&sec["A"], "quote arg0");
         assert_eq!(&sec["B"], "b");
+    }
+
+    #[test]
+    fn dangling_double_quote_after_quoted_value_is_error() {
+        // Issue #162: previously the inner `"` was silently dropped and the trailing one kept.
+        let input = "[tauron]\nusername=alice@example.com\npassword=\":_#^abC\"!d.EFGHIjk#L;Mn,;op8\"\n\n[postgres]\nusername = dbuser\n";
+        assert!(Ini::load_from_str(input).is_err());
+    }
+
+    #[test]
+    fn balanced_quotes_after_quoted_value_still_parse() {
+        let input = "[S]\nA=\"a\" b \"c\"\nB=x\n";
+        let ini = Ini::load_from_str(input).unwrap();
+        assert_eq!(&ini.section(Some("S")).unwrap()["A"], "a b \"c\"");
+        assert_eq!(&ini.section(Some("S")).unwrap()["B"], "x");
     }
 
     #[test]
