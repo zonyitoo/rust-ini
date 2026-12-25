@@ -795,7 +795,8 @@ impl Ini {
 
     /// Clear all entries
     pub fn clear(&mut self) {
-        self.sections.clear()
+        self.sections.clear();
+        self.sections.insert(None, Default::default());
     }
 
     /// Iterate with sections
@@ -2713,6 +2714,20 @@ bar = f
         assert!(ini.general_section().is_empty());
         assert!(ini.general_section_mut().is_empty());
         assert_eq!(ini.len(), 1);
+    }
+
+    #[test]
+    fn clear_preserves_empty_general_section() {
+        let mut ini = Ini::new();
+        ini.with_general_section().set("k", "v");
+        ini.with_section(Some("sec")).set("a", "b");
+
+        ini.clear();
+
+        assert!(ini.general_section().is_empty());
+        assert!(ini.general_section_mut().is_empty());
+        assert_eq!(ini.len(), 1);
+        assert!(ini.section(Some("sec")).is_none());
     }
 
     #[test]
